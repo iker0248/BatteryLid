@@ -149,6 +149,83 @@ static void units(void) {
     check(@"Adapter already reports watts", @[], @[], @67.5, @10234, BLPowerExternal, 68, 10234);
 }
 
+static void expect(NSString *name, BOOL ok) {
+    ++checks;
+    if (!ok) {
+        ++failures;
+        fprintf(stderr, "%s failed\n", name.UTF8String);
+    }
+}
+
+static void positions(NSDictionary *usb, NSDictionary *screen) {
+    NSDictionary *values = @{
+        @"left" : @(BLPortLeft), @"left-back" : @(BLPortLeftBack), @"left-front" : @(BLPortLeftFront),
+        @"right" : @(BLPortRight), @"right-back" : @(BLPortRightBack), @"right-front" : @(BLPortRightFront)
+    };
+    for (NSString *token in values) {
+        NSData *cString = [NSData dataWithBytes:token.UTF8String length:token.length + 1];
+        for (id raw in @[token, [token dataUsingEncoding:NSASCIIStringEncoding], cString]) {
+            NSDictionary *s = changing(usb, @"port-location", raw);
+            BLPowerInput sample = BLDecodePowerInput(@[s], @[screen], nil, nil);
+            expect(token, sample.kind == BLPowerDisplay && sample.location == [values[token] integerValue]);
+        }
+    }
+    NSData *embedded = [NSData dataWithBytes:"left\0right" length:10];
+    NSData *invalidASCII = [NSData dataWithBytes:"left\xff" length:5];
+    for (id bad in @[@"", @"right!", @"left ", @"other", @0, @YES, NSNull.null, @[], @{},
+                     NSData.data, embedded, invalidASCII, [NSMutableData dataWithLength:1024]]) {
+        NSDictionary *s = changing(usb, @"port-location", bad);
+        BLPowerInput sample = BLDecodePowerInput(@[s], @[], nil, nil);
+        expect(@"Invalid location is omitted", sample.kind == BLPowerUSB && sample.location == BLPortUnknown);
+    }
+    NSDictionary *right = changing(usb, @"port-location", @"right");
+    NSDictionary *mag = changing(right, @"ParentBuiltInPortTypeDescription", @"MagSafe 3");
+    NSDictionary *idle = changing(right, @"WinningPowerSourceOption", nil);
+    for (NSArray *rows in @[@[usb], @[mag], @[idle], @[idle, usb], @[right, mag], @[NSNull.null]]) {
+        expect(@"Only a selected USB-C port can supply a location",
+               BLDecodePowerInput(rows, @[screen], nil, nil).location == BLPortUnknown);
+    }
+    for (id builtIn in @[@NO, @"yes", NSNull.null]) {
+        NSDictionary *indirect = changing(screen, @"ParentPortBuiltIn", builtIn);
+        BLPowerInput result = BLDecodePowerInput(@[right], @[indirect], nil, nil);
+        expect(@"Indirect displays preserve the USB-C port only",
+               result.kind == BLPowerUSB && result.location == BLPortRight);
+    }
+    check(@"Malformed display row", @[right], @[NSNull.null], nil, nil, BLPowerUSB, 65, -1);
+}
+
+static void labels(void) {
+    BLPowerInput value = {BLPowerDisplay, 60, 18400, BLPortRight};
+    NSString *display = NSLocalizedString(@"input.display", nil);
+    NSString *right = NSLocalizedString(@"port.right", nil);
+    NSString *name = [NSString stringWithFormat:@"%@ · %@ USB-C", display, right];
+    NSString *limit = [NSString stringWithFormat:NSLocalizedString(@"input.limit", nil), 60L];
+    NSString *now = [NSString stringWithFormat:NSLocalizedString(@"input.now", nil), 18.4];
+    NSString *watts = [NSString stringWithFormat:@"%@  ·  %@", limit, now];
+    expect(@"Display label", [BLPowerSourceLabel(value) isEqual:name]);
+    expect(@"Limit and input", [BLPowerWattsLabel(value) isEqual:watts]);
+    expect(@"Combined label", [BLPowerLabel(value) isEqual:[NSString stringWithFormat:@"%@  ·  %@", name, watts]]);
+    value.incomingMW = -1;
+    expect(@"Limit only", [BLPowerWattsLabel(value) isEqual:limit]);
+    value.watts = 0;
+    expect(@"Neither measurement", [BLPowerWattsLabel(value) isEqual:@""] && [BLPowerLabel(value) isEqual:name]);
+    value.incomingMW = 0;
+    NSString *zero = [NSString stringWithFormat:NSLocalizedString(@"input.now", nil), 0.0];
+    expect(@"Zero input only", [BLPowerWattsLabel(value) isEqual:zero]);
+    value.location = BLPortUnknown;
+    expect(@"Display without location", [BLPowerSourceLabel(value) isEqual:display]);
+    value.kind = BLPowerUSB;
+    NSString *usb = NSLocalizedString(@"input.usbc", nil);
+    expect(@"USB-C without location", [BLPowerSourceLabel(value) isEqual:usb]);
+    value.location = BLPortLeftBack;
+    NSString *left = NSLocalizedString(@"port.leftBack", nil);
+    expect(@"USB-C with location", [BLPowerSourceLabel(value) isEqual:[NSString stringWithFormat:@"%@ %@", left, usb]]);
+    value.kind = BLPowerMagSafe;
+    expect(@"MagSafe ignores location", [BLPowerSourceLabel(value) isEqual:NSLocalizedString(@"input.magsafe", nil)]);
+    value.kind = BLPowerExternal;
+    expect(@"Unknown input ignores location", [BLPowerSourceLabel(value) isEqual:NSLocalizedString(@"input.external", nil)]);
+}
+
 int main(void) {
     @autoreleasepool {
         NSDictionary *usb = port(@"USB-C", @2, @{@"Max Power (mW)" : @65000});
@@ -162,6 +239,8 @@ int main(void) {
         selection(usb, screen);
         matching(usb, screen);
         units();
+        positions(usb, screen);
+        labels();
         printf("Power input: %lu checks, %lu failures\n", (unsigned long)checks, (unsigned long)failures);
         return failures != 0;
     }

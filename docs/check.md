@@ -18,7 +18,7 @@ Try **Apple menu → Sleep** separately when it is safe to interrupt your work. 
 
 ## Which cable is powering my Mac?
 
-The first line shows the source the Mac selected. In “Display power 60 W · Input now 18.4 W”, 60 W is the negotiated limit and 18.4 W is the latest input to the Mac, including battery charging. The menu refreshes about every three seconds while open. Unavailable readings are omitted.
+The menu shows the source the Mac selected. For example, “Display power · Right USB-C” points to the cable on the right. “Limit 60 W” is the negotiated maximum. “Input now 18.4 W” includes battery charging. Port position is shown only when macOS reports it.
 
 BatteryLid infers display power when the USB-C port supplying power also carries a single, apparently direct video link. Some docks can look like a direct connection. When the source is unclear, the menu says USB-C or external power. Sleep decisions use the power state reported by macOS, independently of these labels and readings.
 
@@ -31,7 +31,11 @@ BatteryLid infers display power when the USB-C port supplying power also carries
 | Plugged in or paused | Leaves sleep behavior to macOS. |
 | Battery at 10% or below, serious thermal pressure, or missing lid or power data | Releases its sleep controls. Other apps may still keep the Mac awake. |
 
-Choose **Pause automatic control** to let macOS handle the lid. The DMG installation starts manually unless you add BatteryLid to [Login Items](https://support.apple.com/guide/mac-help/mh15189/mac). To uninstall, quit the app, remove any login item you added, then move the app to the Trash. For a source installation, follow the [build guide](build.md).
+**Pause for 30 minutes** shows a resume time. You can resume early. If the Mac is asleep at that time, BatteryLid waits until it wakes. **Pause automatic control** lasts until you resume or relaunch the app.
+
+BatteryLid listens for power, lid, thermal and display changes. It normally checks once a minute as a fallback on external power or while paused. On battery with automatic control enabled, it keeps a three-second lid check. It samples ports and watts every three seconds only while the menu is open on external power.
+
+The DMG installation starts manually unless you add BatteryLid to [Login Items](https://support.apple.com/guide/mac-help/mh15189/mac). To uninstall, quit the app, remove any login item you added, then move the app to the Trash. For a source installation, follow the [build guide](build.md).
 
 ## Troubleshooting and limitations
 

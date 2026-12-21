@@ -31,6 +31,7 @@ mkdir -p "$bundle/MacOS" "$bundle/Resources"
 sources=("$src/Sources/BatteryLid.m")
 # Earlier releases used just BatteryLid.m.
 if [[ -f "$src/Sources/PowerInput.m" ]]; then sources+=("$src/Sources/PowerInput.m"); fi
+if [[ -f "$src/Sources/MenuHeader.m" ]]; then sources+=("$src/Sources/MenuHeader.m"); fi
 xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -fobjc-arc -O2 -Wall \
     "${sources[@]}" -framework Cocoa -framework IOKit -framework CoreGraphics -o "$exe"
 archs=" $(lipo -archs "$exe") "

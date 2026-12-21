@@ -19,7 +19,7 @@ To update, run `make uninstall`, `git pull --ff-only`, then `make install`. To r
 
 ## Tests
 
-`make test` checks the build, resources, script syntax, 7,416 simulated sleep decisions, and 90 power input cases. `make check` reads the current hardware state and prints the planned behavior without applying it. These checks cannot confirm physical lid behavior. See the [lid test](check.md).
+`make test` checks the build, resources, script syntax, 7,416 simulated sleep decisions, pause and timer behavior, and 142 power input cases. `make check` reads the current hardware state and prints the planned behavior without applying it. These checks cannot confirm physical lid behavior. See the [lid test](check.md).
 
 ## Package a universal DMG
 
@@ -29,5 +29,5 @@ Run these commands from the main branch. The script builds the app from the spec
 python3 -m venv build/venv
 . build/venv/bin/activate
 python -m pip install dmgbuild==1.6.5
-scripts/dmg/build.sh v0.2.0
+scripts/dmg/build.sh v0.3.0
 ```

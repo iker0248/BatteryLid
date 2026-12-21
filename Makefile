@@ -10,7 +10,7 @@ all: build
 build: clean
 	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources"
 	/usr/bin/xcrun clang -mmacosx-version-min=14.0 -fobjc-arc -O2 -Wall \
-		Sources/BatteryLid.m Sources/PowerInput.m $(FRAMEWORKS) -o "$(BIN)"
+		Sources/BatteryLid.m Sources/MenuHeader.m Sources/PowerInput.m $(FRAMEWORKS) -o "$(BIN)"
 	cp Resources/Info.plist "$(CONTENTS)/Info.plist"
 	@for locale in Resources/*.lproj; do \
 		if [ -d "$$locale" ]; then cp -R "$$locale" "$(CONTENTS)/Resources/" || exit 1; fi; \

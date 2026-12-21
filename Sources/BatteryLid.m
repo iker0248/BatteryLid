@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #import <Cocoa/Cocoa.h>
 #import "PowerInput.h"
+#import "MenuHeader.h"
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/IOPM.h>
@@ -24,9 +25,11 @@ static CFRunLoopSourceRef source;
 static IOPMAssertionID hold = kIOPMNullAssertionID;
 static BOOL ownsMask, paused, stopping, sleeping;
 static NSStatusItem *item;
-static NSMenuItem *summary, *detail, *toggle, *history, *inputLine;
+static NSMenuItem *toggle, *timedPause, *history;
+static BLMenuHeader *header;
 static BOOL menuOpen;
-static NSString *lastSummary, *lastJSON;
+static NSTimer *checkTimer, *inputTimer, *resumeTimer;
+static NSDate *resumeAt;
 static int lastLid = -1;
 static BOOL sleptDuringClosure = NO, monitored = NO;
 static NSDate *closedAt;
@@ -163,19 +166,30 @@ static void trackClosure(Sample s, Decision plan, IOReturn r) {
         lastLid = s.lid;
 }
 
-// Only query port topology and live power while the menu is on screen.
-// These readings never change the sleep policy or enter the status file.
-static void updateInputLine(Supply supply) {
-    inputLine.hidden = supply != adapter;
-    if (inputLine.hidden) {
-        inputLine.title = @"";
-        return;
-    }
-    BLPowerInput input = BLReadPowerInput();
-    NSString *label = BLPowerLabel(input);
-    if (![inputLine.title isEqualToString:label]) {
-        inputLine.title = label;
-        inputLine.toolTip = NSLocalizedString(@"input.help", nil);
+// Read port topology only on demand. Power notifications can arrive in bursts,
+// so they never trigger repeated port scans while the timer is running.
+static void showInput(BLPowerInput input) {
+    NSString *icon = input.kind == BLPowerDisplay ? @"display"
+                   : input.kind == BLPowerMagSafe ? @"bolt.fill"
+                   : input.kind == BLPowerUSB     ? @"cable.connector"
+                                                  : @"powerplug";
+    NSString *watts = BLPowerWattsLabel(input);
+    [header showSource:BLPowerSourceLabel(input) symbol:icon
+                detail:watts.length ? watts : NSLocalizedString(@"input.unavailable", nil)];
+    header.toolTip = NSLocalizedString(@"input.help", nil);
+}
+
+static void monitorInput(BOOL visibleOnAC) {
+    if (!visibleOnAC) {
+        [inputTimer invalidate];
+        inputTimer = nil;
+    } else if (!inputTimer) {
+        showInput(BLReadPowerInput());
+        inputTimer = [NSTimer timerWithTimeInterval:3 repeats:YES block:^(NSTimer *t) {
+            showInput(BLReadPowerInput());
+        }];
+        inputTimer.tolerance = 0.4;
+        [NSRunLoop.mainRunLoop addTimer:inputTimer forMode:NSRunLoopCommonModes];
     }
 }
 
@@ -185,6 +199,10 @@ static NSString *updateMenu(Sample s, Decision plan, IOReturn r) {
         text = NSLocalizedString(@"state.disabled", nil);
     else if (r != kIOReturnSuccess)
         text = NSLocalizedString(@"state.failed", nil);
+    else if (paused && resumeAt)
+        text = [NSString stringWithFormat:NSLocalizedString(@"state.until", nil),
+                [NSDateFormatter localizedStringFromDate:resumeAt dateStyle:NSDateFormatterNoStyle
+                                                timeStyle:NSDateFormatterShortStyle]];
     else if (paused)
         text = NSLocalizedString(@"state.paused", nil);
     else if (s.supply == adapter)
@@ -195,37 +213,41 @@ static NSString *updateMenu(Sample s, Decision plan, IOReturn r) {
         text = NSLocalizedString(@"state.unknown", nil);
     else if (s.percent <= cutoff)
         text = NSLocalizedString(@"state.low", nil);
-    else if (sleeping)
-        text = NSLocalizedString(@"state.sleeping", nil);
     else if (s.lid == 1)
         text = NSLocalizedString(@"state.closed", nil);
     else
         text = NSLocalizedString(@"state.open", nil);
 
-    if (![lastSummary isEqualToString:text]) {
-        lastSummary = text;
-        summary.title = text;
-        NSString *symbol = (r != kIOReturnSuccess || s.global == 1) ? @"exclamationmark.triangle"
-                           : plan.mask                              ? @"laptopcomputer"
-                                                                    : @"moon";
-        NSImage *img = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:@"BatteryLid"];
-        img.template = YES;
-        item.button.image = img;
-        item.button.title = img ? @"" : @"BatteryLid";
-        item.button.toolTip = [@"BatteryLid · " stringByAppendingString:text];
+    BOOL warning = r != kIOReturnSuccess || s.global == 1;
+    NSString *symbol = warning ? @"exclamationmark.triangle" : paused ? @"pause.circle"
+                       : plan.mask ? @"laptopcomputer" : @"moon";
+    NSColor *tint = warning ? NSColor.systemRedColor : paused ? NSColor.systemOrangeColor
+                    : plan.mask ? NSColor.systemGreenColor : NSColor.systemIndigoColor;
+    [header showStatus:text symbol:symbol tint:tint percent:s.percent];
+    if (s.supply != adapter) {
+        NSString *rule = [NSString stringWithFormat:NSLocalizedString(@"battery.cutoff", nil), cutoff];
+        NSString *batteryIcon = s.percent < 0 || s.percent > 100 ? @"questionmark.circle"
+                              : s.percent <= cutoff ? @"battery.0percent"
+                              : s.percent < 38 ? @"battery.25percent"
+                              : s.percent < 63 ? @"battery.50percent"
+                              : s.percent < 88 ? @"battery.75percent" : @"battery.100percent";
+        [header showSource:NSLocalizedString(s.supply == battery ? @"input.battery" : @"input.unknown", nil)
+                     symbol:s.supply == battery ? batteryIcon : @"questionmark.circle"
+                     detail:rule];
+        header.toolTip = nil;
     }
-    NSString *pct = s.percent >= 0
-                        ? [NSString stringWithFormat:NSLocalizedString(@"battery.level", nil), s.percent]
-                        : @"";
-    detail.title =
-        [pct stringByAppendingString:[NSString
-                                         stringWithFormat:NSLocalizedString(@"battery.cutoff", nil), cutoff]];
-    toggle.title =
-        paused ? NSLocalizedString(@"action.resume", nil) : NSLocalizedString(@"action.pause", nil);
+    NSImage *img = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:@"BatteryLid"];
+    img.template = YES;
+    item.button.image = img;
+    item.button.title = img ? @"" : @"BatteryLid";
+    item.button.toolTip = [@"BatteryLid · " stringByAppendingString:text];
+    toggle.title = paused ? NSLocalizedString(@"action.resume", nil) : NSLocalizedString(@"action.pause", nil);
+    toggle.image = [NSImage imageWithSystemSymbolName:paused ? @"play" : @"pause" accessibilityDescription:nil];
+    timedPause.hidden = paused;
     return text;
 }
 
-static void saveStatus(Sample s, IOReturn r, NSString *text) {
+static BOOL saveStatus(Sample s, IOReturn r, NSString *text) {
     NSDictionary *status = @{
         @"message" : text,
         @"pid" : @(getpid()),
@@ -242,18 +264,58 @@ static void saveStatus(Sample s, IOReturn r, NSString *text) {
         @"previousClosure" : history.hidden ? @"" : history.title
     };
     NSData *data = [NSJSONSerialization dataWithJSONObject:status options:NSJSONWritingSortedKeys error:nil];
-    NSString *str = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (![str isEqualToString:lastJSON]) {
-        if ([data writeToFile:statusFile.stringByExpandingTildeInPath atomically:YES])
-            lastJSON = str;
+    return [data writeToFile:statusFile.stringByExpandingTildeInPath atomically:YES];
+}
+
+static void refresh(void);
+
+// Keep the short watchdog whenever we are protecting the lid, or a missed
+// event could leave the Mac awake. On AC, respond to events and check rarely.
+static NSTimeInterval checkInterval(Sample s, IOReturn r, BOOL listening, BOOL isPaused) {
+    if (!listening || r != kIOReturnSuccess || s.lid < 0 || s.supply == unknown ||
+        s.percent < 0 || s.percent > 100 || (s.supply == battery && !isPaused))
+        return 3;
+    return 60;
+}
+
+static void scheduleChecks(NSTimeInterval seconds) {
+    if (checkTimer && checkTimer.timeInterval == seconds)
+        return;
+    [checkTimer invalidate];
+    checkTimer = nil;
+    if (seconds > 0) {
+        checkTimer = [NSTimer timerWithTimeInterval:seconds repeats:YES block:^(NSTimer *t) { refresh(); }];
+        checkTimer.tolerance = seconds == 3 ? 0.4 : 6;
+        [NSRunLoop.mainRunLoop addTimer:checkTimer forMode:NSRunLoopCommonModes];
     }
+}
+
+// No countdown timer or scheduled system wake. Reconcile an elapsed pause
+// on the first event after sleep as well as on the one-shot timer.
+static void setPause(BOOL enabled, NSDate *until) {
+    [resumeTimer invalidate];
+    resumeTimer = nil;
+    paused = enabled;
+    resumeAt = enabled ? until : nil;
+    if (resumeAt) {
+        resumeTimer = [[NSTimer alloc] initWithFireDate:resumeAt interval:0 repeats:NO block:^(NSTimer *t) {
+            refresh();
+        }];
+        [NSRunLoop.mainRunLoop addTimer:resumeTimer forMode:NSRunLoopCommonModes];
+    }
+}
+
+static void expirePause(void) {
+    if (resumeAt && resumeAt.timeIntervalSinceNow <= 0)
+        setPause(NO, nil);
 }
 
 // Arm the lid-specific switch while open. Waiting for closure can lose a race
 // with the system sleep transition. Idle sleep only needs a hold once closed.
 static void refresh(void) {
-    if (stopping)
+    if (stopping || sleeping)
         return;
+    expirePause();
     Sample s = readState();
     Decision plan = policy(s, !paused);
     IOReturn r = kIOReturnSuccess;
@@ -263,7 +325,7 @@ static void refresh(void) {
         if (r == kIOReturnSuccess)
             ownsMask = YES;
     }
-    if (plan.idle && !sleeping && r == kIOReturnSuccess) {
+    if (plan.idle && r == kIOReturnSuccess) {
         if (hold == kIOPMNullAssertionID)
             r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep,
                                             kIOPMAssertionLevelOn, CFSTR("BatteryLid: lid closed on battery"),
@@ -280,15 +342,32 @@ static void refresh(void) {
     }
 
     trackClosure(s, plan, r);
+    scheduleChecks(checkInterval(s, r, source && interest, paused));
+    monitorInput(menuOpen && s.supply == adapter);
+
+    // The shared lid bit must still be reasserted above even when our
+    // presentation is unchanged. Avoid redrawing or serializing each tick.
+    static Sample previous;
+    static BOOL presented, wasPaused;
+    static IOReturn previousResult;
+    if (presented && previous.supply == s.supply && previous.percent == s.percent &&
+        previous.lid == s.lid && previous.global == s.global && previous.hot == s.hot &&
+        wasPaused == paused && previousResult == r)
+        return;
+    previous = s;
+    wasPaused = paused;
+    previousResult = r;
     NSString *text = updateMenu(s, plan, r);
-    saveStatus(s, r, text);
-    if (menuOpen) updateInputLine(s.supply);
+    presented = saveStatus(s, r, text);
 }
 
 static void cleanup(void) {
     if (stopping)
         return;
     stopping = YES;
+    scheduleChecks(0);
+    monitorInput(NO);
+    [resumeTimer invalidate];
     releaseIdle();
     if (ownsMask && domain) {
         Sample s = readState();
@@ -322,6 +401,32 @@ static void message(void *context, io_service_t service, natural_t type, void *a
 @end
 
 @implementation BatteryLid
+- (NSMenu *)buildMenu {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"BatteryLid"];
+    menu.autoenablesItems = NO;
+    menu.delegate = self;
+    header = [BLMenuHeader new];
+    NSMenuItem *status = [menu addItemWithTitle:@"BatteryLid" action:nil keyEquivalent:@""];
+    status.view = header;
+    history = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
+    history.enabled = NO;
+    history.hidden = YES;
+    [menu addItem:NSMenuItem.separatorItem];
+    timedPause = [menu addItemWithTitle:NSLocalizedString(@"action.timed", nil)
+                                 action:@selector(pauseBriefly:) keyEquivalent:@""];
+    timedPause.target = self;
+    timedPause.image = [NSImage imageWithSystemSymbolName:@"clock" accessibilityDescription:nil];
+    toggle = [menu addItemWithTitle:NSLocalizedString(@"action.pause", nil)
+                             action:@selector(pause:) keyEquivalent:@""];
+    toggle.target = self;
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *quit = [menu addItemWithTitle:NSLocalizedString(@"action.quit", nil)
+                                       action:@selector(quit:) keyEquivalent:@""];
+    quit.target = self;
+    quit.image = [NSImage imageWithSystemSymbolName:@"power" accessibilityDescription:nil];
+    return menu;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     // The volatile lid flag can outlive a crash. Reconcile it on a launchd restart.
     thisBoot = bootTime();
@@ -331,27 +436,7 @@ static void message(void *context, io_service_t service, natural_t type, void *a
         [@(thisBoot) isEqual:prior[@"bootTime"]] && [@YES isEqual:prior[@"lidMaskRequested"]])
         ownsMask = YES;
     item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"BatteryLid"];
-    menu.autoenablesItems = NO;
-    menu.delegate = self;
-    inputLine = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
-    inputLine.enabled = NO;
-    inputLine.hidden = YES;
-    summary = [menu addItemWithTitle:@"BatteryLid" action:nil keyEquivalent:@""];
-    detail = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
-    history = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
-    history.hidden = YES;
-    detail.enabled = history.enabled = summary.enabled = NO;
-    [menu addItem:NSMenuItem.separatorItem];
-    toggle = [menu addItemWithTitle:NSLocalizedString(@"action.pause", nil)
-                             action:@selector(pause:)
-                      keyEquivalent:@""];
-    toggle.target = self;
-    NSMenuItem *quit = [menu addItemWithTitle:NSLocalizedString(@"action.quit", nil)
-                                       action:@selector(quit:)
-                                keyEquivalent:@""];
-    quit.target = self;
-    item.menu = menu;
+    item.menu = [self buildMenu];
 
     notifications = IONotificationPortCreate(kIOMainPortDefault);
     if (notifications) {
@@ -385,26 +470,17 @@ static void message(void *context, io_service_t service, natural_t type, void *a
         });
         dispatch_resume(signals[i]);
     }
-    NSTimer *timer = [NSTimer timerWithTimeInterval:3
-                                            repeats:YES
-                                              block:^(NSTimer *t) {
-                                                  refresh();
-                                              }];
-    timer.tolerance = 0.4;
-    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     refresh();
-}
-
-- (void)menuNeedsUpdate:(NSMenu *)menu {
-    updateInputLine(readState().supply);
 }
 
 - (void)menuWillOpen:(NSMenu *)menu {
     menuOpen = YES;
+    refresh();
 }
 
 - (void)menuDidClose:(NSMenu *)menu {
     menuOpen = NO;
+    monitorInput(NO);
 }
 
 - (void)update:(NSNotification *)n {
@@ -415,6 +491,8 @@ static void message(void *context, io_service_t service, natural_t type, void *a
 
 - (void)willSleep:(NSNotification *)n {
     sleeping = YES;
+    scheduleChecks(0);
+    monitorInput(NO);
     if (lastLid == 1)
         sleptDuringClosure = YES;
     releaseIdle();
@@ -426,7 +504,12 @@ static void message(void *context, io_service_t service, natural_t type, void *a
 }
 
 - (void)pause:(id)sender {
-    paused = !paused;
+    setPause(!paused, nil);
+    refresh();
+}
+
+- (void)pauseBriefly:(id)sender {
+    setPause(YES, [NSDate dateWithTimeIntervalSinceNow:30 * 60]);
     refresh();
 }
 
@@ -460,7 +543,32 @@ static int test(void) {
                                 return 3;
                             ++tests;
                         }
-    printf("policy: passed %d input combinations\n", tests);
+    Sample ac = {adapter, 80, 0, 0, NO}, portable = {battery, 80, 0, 0, NO};
+    if (checkInterval(ac, 0, YES, NO) != 60 || checkInterval(portable, 0, YES, YES) != 60 ||
+        checkInterval(portable, 0, YES, NO) != 3 || checkInterval(ac, 0, NO, NO) != 3 ||
+        checkInterval(ac, kIOReturnError, YES, NO) != 3)
+        return 4;
+    ac.supply = unknown;
+    if (checkInterval(ac, 0, YES, NO) != 3)
+        return 5;
+    setPause(YES, [NSDate dateWithTimeIntervalSinceNow:1800]);
+    expirePause();
+    if (!paused || !resumeTimer.valid)
+        return 6;
+    NSTimer *pending = resumeTimer;
+    setPause(NO, nil);
+    if (paused || pending.valid || resumeTimer || resumeAt)
+        return 7;
+    setPause(YES, [NSDate dateWithTimeIntervalSinceNow:-1]);
+    expirePause();
+    if (paused || resumeTimer || resumeAt)
+        return 8;
+    setPause(YES, nil);
+    expirePause();
+    if (!paused || resumeTimer)
+        return 9;
+    setPause(NO, nil);
+    printf("policy: passed %d input combinations, adaptive timer and pause checks\n", tests);
     return 0;
 }
 
