@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #import <Cocoa/Cocoa.h>
+#import "PowerInput.h"
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/IOPM.h>
@@ -23,7 +24,8 @@ static CFRunLoopSourceRef source;
 static IOPMAssertionID hold = kIOPMNullAssertionID;
 static BOOL ownsMask, paused, stopping, sleeping;
 static NSStatusItem *item;
-static NSMenuItem *summary, *detail, *toggle, *history;
+static NSMenuItem *summary, *detail, *toggle, *history, *inputLine;
+static BOOL menuOpen;
 static NSString *lastSummary, *lastJSON;
 static int lastLid = -1;
 static BOOL sleptDuringClosure = NO, monitored = NO;
@@ -161,6 +163,22 @@ static void trackClosure(Sample s, Decision plan, IOReturn r) {
         lastLid = s.lid;
 }
 
+// Only query port topology and live power while the menu is on screen.
+// These readings never change the sleep policy or enter the status file.
+static void updateInputLine(Supply supply) {
+    inputLine.hidden = supply != adapter;
+    if (inputLine.hidden) {
+        inputLine.title = @"";
+        return;
+    }
+    BLPowerInput input = BLReadPowerInput();
+    NSString *label = BLPowerLabel(input);
+    if (![inputLine.title isEqualToString:label]) {
+        inputLine.title = label;
+        inputLine.toolTip = NSLocalizedString(@"input.help", nil);
+    }
+}
+
 static NSString *updateMenu(Sample s, Decision plan, IOReturn r) {
     NSString *text;
     if (s.global == 1)
@@ -264,6 +282,7 @@ static void refresh(void) {
     trackClosure(s, plan, r);
     NSString *text = updateMenu(s, plan, r);
     saveStatus(s, r, text);
+    if (menuOpen) updateInputLine(s.supply);
 }
 
 static void cleanup(void) {
@@ -299,7 +318,7 @@ static void message(void *context, io_service_t service, natural_t type, void *a
         refresh();
 }
 
-@interface BatteryLid : NSObject <NSApplicationDelegate>
+@interface BatteryLid : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @end
 
 @implementation BatteryLid
@@ -314,6 +333,10 @@ static void message(void *context, io_service_t service, natural_t type, void *a
     item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"BatteryLid"];
     menu.autoenablesItems = NO;
+    menu.delegate = self;
+    inputLine = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
+    inputLine.enabled = NO;
+    inputLine.hidden = YES;
     summary = [menu addItemWithTitle:@"BatteryLid" action:nil keyEquivalent:@""];
     detail = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
     history = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
@@ -370,6 +393,18 @@ static void message(void *context, io_service_t service, natural_t type, void *a
     timer.tolerance = 0.4;
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     refresh();
+}
+
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    updateInputLine(readState().supply);
+}
+
+- (void)menuWillOpen:(NSMenu *)menu {
+    menuOpen = YES;
+}
+
+- (void)menuDidClose:(NSMenu *)menu {
+    menuOpen = NO;
 }
 
 - (void)update:(NSNotification *)n {
@@ -449,6 +484,11 @@ int main(int argc, const char **argv) {
                    : s.supply == adapter ? "AC"
                                          : "unknown",
                    s.percent, s.lid, s.global, s.hot, externalDisplay(), d.mask, d.idle);
+            if (s.supply == adapter) {
+                BLPowerInput input = BLReadPowerInput();
+                printf("powerInput=%s label=%s\n", BLPowerDescription(input).UTF8String,
+                       BLPowerLabel(input).UTF8String);
+            }
             IOObjectRelease(domain);
             return 0;
         }

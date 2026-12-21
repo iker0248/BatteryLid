@@ -17,3 +17,9 @@
 "action.resume" = "Resume automatic control";
 "action.pause" = "Pause automatic control";
 "action.quit" = "Quit BatteryLid";
+"input.magsafe" = "MagSafe";
+"input.display" = "Display power";
+"input.usbc" = "USB-C power";
+"input.external" = "External power";
+"input.now" = "  ·  Input now %.1f W";
+"input.help" = "The source rating is its power limit. Input now is the power entering the Mac, including any battery charging.";

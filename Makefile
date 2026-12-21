@@ -10,7 +10,7 @@ all: build
 build: clean
 	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources"
 	/usr/bin/xcrun clang -mmacosx-version-min=14.0 -fobjc-arc -O2 -Wall \
-		Sources/BatteryLid.m $(FRAMEWORKS) -o "$(BIN)"
+		Sources/BatteryLid.m Sources/PowerInput.m $(FRAMEWORKS) -o "$(BIN)"
 	cp Resources/Info.plist "$(CONTENTS)/Info.plist"
 	@for locale in Resources/*.lproj; do \
 		if [ -d "$$locale" ]; then cp -R "$$locale" "$(CONTENTS)/Resources/" || exit 1; fi; \
@@ -25,6 +25,9 @@ test: build
 	done
 	/bin/zsh -n scripts/manage.sh
 	"$(BIN)" --self-test
+	/usr/bin/xcrun clang -mmacosx-version-min=14.0 -fobjc-arc -Wall -ISources \
+		Sources/PowerInput.m Tests/PowerInputTests.m -framework IOKit -framework Foundation -o build/PowerInputTests
+	./build/PowerInputTests
 
 check: build
 	"$(BIN)" --check
@@ -38,3 +41,4 @@ uninstall:
 clean:
 	@test ! -L build || { echo 'Refusing to clean a symlinked build directory.' >&2; exit 1; }
 	rm -rf "$(APP)"
+	rm -f build/PowerInputTests

@@ -28,8 +28,11 @@ iconutil -c icns BatteryLid.iconset
 bundle=BatteryLid.app/Contents
 exe="$bundle/MacOS/BatteryLid"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
+sources=("$src/Sources/BatteryLid.m")
+# Earlier releases used just BatteryLid.m.
+if [[ -f "$src/Sources/PowerInput.m" ]]; then sources+=("$src/Sources/PowerInput.m"); fi
 xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -fobjc-arc -O2 -Wall \
-    "$src/Sources/BatteryLid.m" -framework Cocoa -framework IOKit -framework CoreGraphics -o "$exe"
+    "${sources[@]}" -framework Cocoa -framework IOKit -framework CoreGraphics -o "$exe"
 archs=" $(lipo -archs "$exe") "
 [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]] || exit 1
 cp "$src/Resources/Info.plist" "$bundle/Info.plist"

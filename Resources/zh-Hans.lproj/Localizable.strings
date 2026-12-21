@@ -17,3 +17,9 @@
 "action.resume" = "恢复自动切换";
 "action.pause" = "暂停自动切换";
 "action.quit" = "退出 BatteryLid";
+"input.magsafe" = "MagSafe 供电";
+"input.display" = "显示器供电";
+"input.usbc" = "USB-C 供电";
+"input.external" = "外部供电";
+"input.now" = "  ·  当前输入 %.1f W";
+"input.help" = "供电来源旁的数字是功率上限。当前输入包括电脑运行和电池充电所用的功率。";

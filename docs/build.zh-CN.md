@@ -19,7 +19,7 @@ make install
 
 ## 测试
 
-`make test` 检查构建、资源、脚本语法和 7,416 组模拟输入。`make check` 只读当前硬件状态，打印计划采取的行为。两项检查都无法代替真实合盖测试。参阅[合盖实测](check.zh-CN.md)。
+`make test` 检查构建、资源、脚本语法和 7,416 组合盖策略输入，并对供电识别做 90 项检查。`make check` 只读当前硬件状态，打印计划采取的行为。两项检查都无法代替真实合盖测试。参阅[合盖实测](check.zh-CN.md)。
 
 ## 构建通用 DMG
 
@@ -29,5 +29,5 @@ make install
 python3 -m venv build/venv
 . build/venv/bin/activate
 python -m pip install dmgbuild==1.6.5
-scripts/dmg/build.sh v0.1.0
+scripts/dmg/build.sh v0.2.0
 ```
