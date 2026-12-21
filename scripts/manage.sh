@@ -17,6 +17,22 @@ loaded()  { launchctl print "$domain/$label" >/dev/null 2>&1; }
 running() { pgrep -x -u "$UID" BatteryLid >/dev/null; }
 value()   { plutil -extract "$2" raw "$1"; }
 
+write_agent() {
+    local out="$1"
+    plutil -insert ProgramArguments.0 -string "$binary" -o "$out" scripts/launch-agent.plist
+    # An extra argument makes BatteryLid exit with EX_USAGE at every login.
+    [[ "$(value "$out" ProgramArguments)" == 1 && "$(value "$out" ProgramArguments.0)" == "$binary" ]] ||
+        fail 'Invalid login item arguments.'
+}
+
+if [[ "${1:-}" == --test-agent ]]; then
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    write_agent "$stage/agent.plist"
+    plutil -lint "$stage/agent.plist"
+    exit 0
+fi
+
 # Fail closed if an unrelated item occupies either destination.
 [[ ! -L "$app" && ! -L "$agent" ]] || fail 'Refusing to modify a symbolic link.'
 if [[ -e "$app" ]]; then
@@ -41,7 +57,7 @@ case "${1:-}" in
         stage=$(mktemp -d "${app:h}/.BatteryLid.XXXXXXXX")
         trap 'rm -rf "$stage"' EXIT
         ditto build/BatteryLid.app "$stage/BatteryLid.app"
-        plutil -replace ProgramArguments.0 -string "$binary" -o "$stage/agent.plist" scripts/launch-agent.plist
+        write_agent "$stage/agent.plist"
         chmod 644 "$stage/agent.plist"
         plutil -lint "$stage/agent.plist"
         mv -n "$stage/BatteryLid.app" "$app"

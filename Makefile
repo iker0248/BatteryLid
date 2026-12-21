@@ -24,6 +24,7 @@ test: build
 		if [ -f "$$strings" ]; then /usr/bin/plutil -lint "$$strings" || exit 1; fi; \
 	done
 	/bin/zsh -n scripts/manage.sh
+	/bin/zsh scripts/manage.sh --test-agent
 	"$(BIN)" --self-test
 	/usr/bin/xcrun clang -mmacosx-version-min=14.0 -fobjc-arc -Wall -ISources \
 		Sources/PowerInput.m Tests/PowerInputTests.m -framework IOKit -framework Foundation -o build/PowerInputTests

@@ -5,10 +5,8 @@
     <key>Label</key>
     <string>local.batterylid.app</string>
     <key>ProgramArguments</key>
-    <array>
-        <!-- The installer inserts the absolute executable path with plutil. -->
-        <string>BatteryLid</string>
-    </array>
+    <!-- The installer inserts the executable as the only argument. -->
+    <array/>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
